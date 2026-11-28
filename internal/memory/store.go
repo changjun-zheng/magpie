@@ -12,9 +12,10 @@ package memory
 //     declined, when each memory was last used (so a search rewrites this
 //     file, not the memory's), and each memory file's hash as magpie last
 //     wrote it, which tells a hand edit from magpie's own.
-//   - index.json: each file's size, time, hash and what it says, so a
-//     read parses only the files that changed since. It is a cache, never
-//     read for what isn't in the files: deleted, it is made again.
+//   - index.json: each file's hash and what it says, so a read parses
+//     only the files whose bytes the kept hash doesn't name. It is a
+//     cache, never read for what isn't in the files: deleted, it is made
+//     again.
 //   - journal.json, while a change to more than one file is written:
 //     every file the change writes, put down first, so a change cut off
 //     halfway is finished by the next read, never left half done.
@@ -227,12 +228,13 @@ func hashOf(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// entry is one file in index.json.
+// entry is one file in index.json. The hash, not the file's size and
+// time, says whether the kept memory is the bytes': two writes can land
+// in one mtime tick (Linux file times move in 4 ms steps), and a status
+// flip whose updated stamp loses a digit keeps the size.
 type entry struct {
-	Size   int64     `json:"size"`
-	Mod    time.Time `json:"mod"`
-	Hash   string    `json:"hash"`
-	Memory *Memory   `json:"memory"`
+	Hash   string  `json:"hash"`
+	Memory *Memory `json:"memory"`
 }
 
 type index struct {
@@ -307,21 +309,20 @@ func read() (*file, error) {
 			continue
 		}
 		names[name] = true
+		data, err := os.ReadFile(filepath.Join(Dir(), name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			f.broken[id] = true
+			continue
+		}
+		h := hashOf(data)
 		var m *Memory
-		var h string
-		if en := x.Files[name]; en != nil && en.Memory != nil && en.Size == info.Size() && en.Mod.Equal(info.ModTime()) {
+		if en := x.Files[name]; en != nil && en.Memory != nil && en.Hash == h {
 			c := *en.Memory
-			m, h = &c, en.Hash
+			m = &c
 		} else {
-			data, err := os.ReadFile(filepath.Join(Dir(), name))
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				f.broken[id] = true
-				continue
-			}
-			h = hashOf(data)
 			if m, err = decode(id, data, info.ModTime()); err != nil {
 				f.broken[id], f.seen[id] = true, h
 				if _, was := noted.LoadOrStore(name+h, true); !was {
@@ -330,7 +331,7 @@ func read() (*file, error) {
 				delete(x.Files, name)
 				continue
 			}
-			x.Files[name] = &entry{Size: info.Size(), Mod: info.ModTime(), Hash: h, Memory: m}
+			x.Files[name] = &entry{Hash: h, Memory: m}
 			c := *m
 			m = &c
 			dirty = true

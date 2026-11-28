@@ -301,3 +301,45 @@ func TestIndexIsOnlyACache(t *testing.T) {
 		}
 	}
 }
+
+// A memory brought back within one mtime tick of the write that set it
+// aside, and at the same size (its brought-back stamp one digit shorter
+// than the set-aside one's), keeps the size and time the index holds for
+// the set-aside file: the index then says what the bytes no longer are,
+// and must not be served for them (#8094, TestDreamRoutes "not back").
+func TestIndexServesWhatTheBytesSay(t *testing.T) {
+	at := fresh(t)
+	// The tick: both writes land in one step of a file system whose
+	// times move in 4 ms increments (Linux 5.15, CONFIG_HZ=250), so the
+	// two files' mtimes read the same.
+	tick := time.Date(2026, 11, 9, 10, 0, 2, 0, time.UTC)
+	// Nine fractional digits, then eight: the brought-back stamp is one
+	// byte shorter than the set-aside one's, which makes the candidate
+	// file exactly the size the set-aside one had.
+	*at = time.Date(2026, 11, 9, 10, 0, 0, 123456789, time.UTC)
+	st := Candidate
+	m, _, err := Save(Input{Text: str("Old"), Kind: str(Fact), Scope: str(Global), Status: &st}, FromAgent, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := Tidy(Plan{Stale: []Stale{{ID: m.ID, Why: "passed"}}})
+	if err != nil || len(cs) != 1 {
+		t.Fatal(cs, err)
+	}
+	if err := os.Chtimes(mdOf(m.ID), tick, tick); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Get(m.ID); err != nil || got.Status != Archived {
+		t.Fatalf("not set aside: %s, %v", got.Status, err)
+	}
+	*at = time.Date(2026, 11, 9, 10, 0, 1, 234567890, time.UTC)
+	if n, err := Untidy(cs); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if err := os.Chtimes(mdOf(m.ID), tick, tick); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Get(m.ID); err != nil || got.Status != Candidate {
+		t.Fatalf("not back: %s", got.Status)
+	}
+}

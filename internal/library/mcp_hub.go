@@ -83,7 +83,7 @@ func SetMCPHub(on bool) (*Result, error) {
 const HubDirect = "direct"
 
 // inHub is whether the hub gives s to agent id: every server but one the
-// user keeps direct (Server.Hub), and Image, Artifacts and Vision for an agent
+// user keeps direct (Server.Hub), and Image, Artifacts, Browser and Vision for an agent
 // in WSL, which run through interop with its distro's paths (mcpFile.side).
 func inHub(s *Server, id string) bool {
 	return s.Hub != HubDirect && (!usesWSLPaths(s) || !strings.Contains(id, "@wsl:"))

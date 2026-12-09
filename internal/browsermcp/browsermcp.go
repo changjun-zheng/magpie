@@ -48,10 +48,15 @@ import (
 
 // Run serves stdin and stdout until stdin ends.
 func Run(args []string) error {
-	if len(args) > 0 {
-		return fmt.Errorf("magpie mcp browser takes no arguments")
+	return runBrowser(os.Stdin, os.Stdout, args)
+}
+
+func runBrowser(in io.Reader, out io.Writer, args []string) error {
+	toLocal, err := imagemcp.WSLPathMapper("browser", args)
+	if err != nil {
+		return err
 	}
-	return serve(os.Stdin, os.Stdout, gatewayBase())
+	return serve(in, out, gatewayBase(), toLocal)
 }
 
 // RunSearch serves the web search MCP server on stdin and stdout until
@@ -234,8 +239,59 @@ type message struct {
 	Method string          `json:"method,omitempty"`
 }
 
-func serve(in io.Reader, out io.Writer, base string) error {
-	return relay(in, &bridge{base: base, path: gateway.BrowserMCPPath, title: "Magpie Browser", session: session(), client: &http.Client{Timeout: 2 * time.Minute}, out: out})
+func serve(in io.Reader, out io.Writer, base string, toLocal func(string) string) error {
+	b := &bridge{base: base, path: gateway.BrowserMCPPath, title: "Magpie Browser", session: session(), client: &http.Client{Timeout: 2 * time.Minute}, out: out}
+	if toLocal != nil {
+		b.fix = func(body []byte) []byte { return browserPaths(body, toLocal) }
+	}
+	return relay(in, b)
+}
+
+// browserPaths maps an upload's file paths for the distro named by the
+// bridge. Calls of other tools and actions, and non-string paths, go as
+// they came.
+func browserPaths(body []byte, toLocal func(string) string) []byte {
+	var msg, params, args map[string]json.RawMessage
+	if json.Unmarshal(body, &msg) != nil || string(msg["method"]) != `"tools/call"` ||
+		json.Unmarshal(msg["params"], &params) != nil ||
+		json.Unmarshal(params["arguments"], &args) != nil {
+		return body
+	}
+	var name, action string
+	if json.Unmarshal(params["name"], &name) != nil {
+		return body
+	}
+	if name == "browser" {
+		if json.Unmarshal(args["action"], &action) != nil || action != "upload" {
+			return body
+		}
+	} else if name != "browser_upload" {
+		return body
+	}
+	var paths []json.RawMessage
+	if json.Unmarshal(args["paths"], &paths) != nil {
+		return body
+	}
+	changed := false
+	for i, raw := range paths {
+		var path string
+		if json.Unmarshal(raw, &path) != nil {
+			continue
+		}
+		local := wslFilePath(path, toLocal)
+		if local != path {
+			paths[i], _ = json.Marshal(local)
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	args["paths"], _ = json.Marshal(paths)
+	params["arguments"], _ = json.Marshal(args)
+	msg["params"], _ = json.Marshal(params)
+	out, _ := json.Marshal(msg)
+	return out
 }
 
 // serveSearch passes each line to the gateway's web search server. A

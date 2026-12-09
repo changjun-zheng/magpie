@@ -49,7 +49,7 @@ func TestBridgePassesLinesWithItsSession(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n\n" +
 		`{"jsonrpc":"2.0","id":"b","method":"tools/list"}` + "\n")
 	var out bytes.Buffer
-	if err := serve(in, &out, srv.URL); err != nil {
+	if err := serve(in, &out, srv.URL, nil); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -62,11 +62,81 @@ func TestBridgePassesLinesWithItsSession(t *testing.T) {
 
 	out.Reset()
 	srv.Close()
-	if err := serve(strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`+"\n"), &out, srv.URL); err != nil {
+	if err := serve(strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`+"\n"), &out, srv.URL, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), `"id":7`) || !strings.Contains(out.String(), "magpie isn't running") {
 		t.Fatalf("gateway gone: %q", out.String())
+	}
+}
+
+// An agent in WSL gives an upload Linux paths, which this Windows bridge
+// maps before the gateway sends them to Chrome. Native and relative paths
+// stay as written, and only an upload's paths change.
+func TestBrowserUploadReadsWSLPaths(t *testing.T) {
+	var mu sync.Mutex
+	bodies := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var m struct {
+			ID json.RawMessage
+		}
+		json.Unmarshal(b, &m)
+		id := string(m.ID)
+		if id == "" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		mu.Lock()
+		bodies[id] = string(b)
+		mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{}})
+	}))
+	defer srv.Close()
+
+	browser := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browser","arguments":{"action":"upload","ref":"e1","paths":["/home/me/a.pdf","/win/c/work/b.png","~/c.txt","C:\\work\\d.txt","./e.txt","file:///home/me/f%20g.txt","https://example.com/g"]}}}`
+	notUpload := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser","arguments":{"action":"navigate","paths":["/home/me/keep.pdf"]}}}`
+	oldTool := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"browser_upload","arguments":{"paths":["/home/me/old.pdf"]}}}`
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		browser + "\n" + notUpload + "\n" + oldTool + "\n")
+	t.Setenv("MAGPIE_GATEWAY", srv.URL)
+	if err := runBrowser(in, io.Discard, []string{"--wsl", "Ubuntu", "--mount", "/win", "--home", "/home/me"}); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := func(id string) []string {
+		var m struct {
+			Params struct {
+				Arguments struct {
+					Paths []string
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(bodies[id]), &m); err != nil {
+			t.Fatalf("call %s: %v: %s", id, err, bodies[id])
+		}
+		return m.Params.Arguments.Paths
+	}
+	wsl := func(rest string) []string {
+		return []string{`\\wsl.localhost\Ubuntu\` + rest, `\\wsl$\Ubuntu\` + rest}
+	}
+	got := paths("2")
+	if len(got) != 7 ||
+		!slices.Contains(wsl(`home\me\a.pdf`), got[0]) ||
+		got[1] != `C:\work\b.png` ||
+		!slices.Contains(wsl(`home\me\c.txt`), got[2]) ||
+		got[3] != `C:\work\d.txt` ||
+		got[4] != "./e.txt" ||
+		!slices.Contains(wsl(`home\me\f g.txt`), got[5]) ||
+		got[6] != "https://example.com/g" {
+		t.Fatalf("upload paths: %q", got)
+	}
+	if bodies["3"] != notUpload {
+		t.Fatalf("navigate changed: %s", bodies["3"])
+	}
+	if got := paths("4"); len(got) != 1 || !slices.Contains(wsl(`home\me\old.pdf`), got[0]) {
+		t.Fatalf("browser_upload paths: %q", got)
 	}
 }
 

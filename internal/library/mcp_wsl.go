@@ -4,7 +4,7 @@ package library
 // it by this machine's binary, a Windows program, which the agent starts
 // through WSL's interop all the same: by the binary's path inside the
 // distro (/mnt/d/…/magpie-windows-amd64.exe), with --wsl giving the
-// distro to Image, Artifacts and Vision, so they can open its paths.
+// distro to Image, Artifacts, Browser and Vision, so they can open its paths.
 // The Windows program reaches the gateway at 127.0.0.1 and
 // reads this machine's settings, as the app does; a Linux magpie in the
 // distro would need neither the gateway's address from inside WSL nor to be
@@ -29,7 +29,7 @@ func isSelf(s *Server) bool {
 
 // usesWSLPaths is whether the Windows bridge needs the agent's distro.
 func usesWSLPaths(s *Server) bool {
-	return isSelf(s) || ownServer(s) && len(s.Args) >= 2 && (s.Args[1] == "artifacts" || s.Args[1] == "vision")
+	return isSelf(s) || ownServer(s) && len(s.Args) >= 2 && (s.Args[1] == "artifacts" || s.Args[1] == "browser" || s.Args[1] == "vision")
 }
 
 // isBuiltinWSL is whether s is one of magpie's own `magpie mcp <name>`

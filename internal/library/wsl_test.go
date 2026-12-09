@@ -297,7 +297,8 @@ func TestWSLMagpieImage(t *testing.T) {
 
 // magpie's other built-in MCP servers (search, artifacts, browser, vision,
 // memory, sessions) run through WSL's interop by their distro binary path
-// too, with the distro passed to Artifacts and Vision so they can read Linux paths.
+// too, with the distro passed to Artifacts, Browser and Vision so they can
+// read Linux paths.
 func TestWSLMagpieBuiltinServers(t *testing.T) {
 	h := wslSandbox(t)
 	probed := 0
@@ -354,6 +355,7 @@ func TestWSLMagpieBuiltinServers(t *testing.T) {
 		`command = "/mnt/d/tools/Magpie/magpie-windows-amd64.exe"`,
 		`args = ["mcp", "search"]`,
 		`args = ["mcp", "artifacts", "--wsl", "Ubuntu-24.04"`,
+		`args = ["mcp", "browser", "--wsl", "Ubuntu-24.04"`,
 		`args = ["mcp", "vision", "--wsl", "Ubuntu-24.04"`,
 		`WSLENV = "MAGPIE_GATEWAY"`,
 	} {
@@ -361,12 +363,12 @@ func TestWSLMagpieBuiltinServers(t *testing.T) {
 			t.Errorf("codex@wsl config.toml missing %s:\n%s", want, codex)
 		}
 	}
-	if strings.Count(codex, "--wsl") != 2 {
-		t.Errorf("only Artifacts and Vision need the distro:\n%s", codex)
+	if strings.Count(codex, "--wsl") != 3 {
+		t.Errorf("only Artifacts, Browser and Vision need the distro:\n%s", codex)
 	}
 	ok(t)(SetMCPHub(true))
 	codex = read(t, filepath.Join(h, ".codex/config.toml"))
-	for _, sub := range []string{"artifacts", "vision"} {
+	for _, sub := range []string{"artifacts", "browser", "vision"} {
 		if !strings.Contains(codex, "[mcp_servers.magpie-"+sub+"]") ||
 			!strings.Contains(codex, `args = ["mcp", "`+sub+`", "--wsl", "Ubuntu-24.04"`) {
 			t.Errorf("%s lost its WSL command when the router was enabled:\n%s", sub, codex)
